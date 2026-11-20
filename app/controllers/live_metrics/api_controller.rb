@@ -44,6 +44,7 @@ module ::LiveMetrics
         statistics_enabled: SiteSetting.live_metrics_statistics_enabled,
         database_ready: provider_accounts_table_ready?,
         poll_interval_seconds: SiteSetting.live_metrics_poll_interval_seconds.to_i,
+        live_threshold_seconds: SiteSetting.live_metrics_live_threshold_seconds.to_i,
         providers: provider_config_payload,
         visibility_options: visibility_options,
         activities: ::LiveMetrics::Activity.config,
@@ -434,6 +435,7 @@ module ::LiveMetrics
         return live_metrics_render_json(
           live: false,
           count: 0,
+          live_threshold_seconds: SiteSetting.live_metrics_live_threshold_seconds.to_i,
           generated_at: Time.zone.now.iso8601,
           directory_enabled: directory_enabled,
           database_ready: database_ready,
@@ -444,6 +446,7 @@ module ::LiveMetrics
       live_metrics_render_json(
         live: count.positive?,
         count: count,
+        live_threshold_seconds: SiteSetting.live_metrics_live_threshold_seconds.to_i,
         generated_at: Time.zone.now.iso8601,
         directory_enabled: true,
         database_ready: true,
