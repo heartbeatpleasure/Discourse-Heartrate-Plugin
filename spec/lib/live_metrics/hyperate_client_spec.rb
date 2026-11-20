@@ -59,6 +59,21 @@ RSpec.describe LiveMetrics::HypeRateClient do
     expect(described_class.read_latest_heart_rate_from_uri("device", candidate)).to eq(87)
   end
 
+  it "completes a successful WebSocket handshake after the connection timeout block" do
+    tcp = stub(close: nil)
+    ssl_socket = stub(connect: true, close: nil)
+    ssl_socket.stubs(:sync_close=)
+    ssl_socket.stubs(:write)
+    Socket.stubs(:tcp).returns(tcp)
+    OpenSSL::SSL::SSLSocket.stubs(:new).returns(ssl_socket)
+    described_class.stubs(:read_http_response).returns(["HTTP/1.1 101 Switching Protocols\r\n\r\n", "".b])
+    described_class.stubs(:verify_websocket_handshake!)
+
+    expect(
+      described_class.open_socket(URI.parse("wss://app.hyperate.io/ws/test-device")),
+    ).to eq(ssl_socket)
+  end
+
   it "classifies a timed-out TCP connection without leaking a device identifier" do
     Socket.expects(:tcp).raises(Errno::ETIMEDOUT)
 

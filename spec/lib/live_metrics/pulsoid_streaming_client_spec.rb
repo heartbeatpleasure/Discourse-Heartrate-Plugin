@@ -45,6 +45,24 @@ RSpec.describe LiveMetrics::PulsoidStreamingClient do
       .new(bytes)
   end
 
+  it "completes a successful WebSocket handshake after the connection timeout block" do
+    tcp = stub(close: nil)
+    ssl_socket = stub(connect: true, close: nil)
+    ssl_socket.stubs(:sync_close=)
+    ssl_socket.stubs(:write)
+    Socket.stubs(:tcp).returns(tcp)
+    OpenSSL::SSL::SSLSocket.stubs(:new).returns(ssl_socket)
+    described_class.stubs(:read_http_response).returns(["HTTP/1.1 101 Switching Protocols\r\n\r\n", "".b])
+    described_class.stubs(:verify_websocket_handshake!)
+
+    expect(
+      described_class.open_socket(
+        URI.parse("wss://dev.pulsoid.net/api/v1/data/real_time"),
+        "safe-token",
+      ),
+    ).to eq(ssl_socket)
+  end
+
   it "classifies TCP timeouts without exposing credentials" do
     described_class.stubs(:validated_access_token!).returns("safe-token")
     Socket.expects(:tcp).raises(Errno::ETIMEDOUT)

@@ -256,14 +256,15 @@ module ::LiveMetrics
           "",
         ].join("\r\n")
 
-        begin
-          Timeout.timeout(CONNECT_TIMEOUT_SECONDS) do
-            socket.write(request)
-            response, remaining_bytes = read_http_response(socket)
+        response, remaining_bytes =
+          begin
+            Timeout.timeout(CONNECT_TIMEOUT_SECONDS) do
+              socket.write(request)
+              read_http_response(socket)
+            end
+          rescue Timeout::Error, Errno::ETIMEDOUT
+            raise TransportPhaseTimeout.new("websocket_handshake")
           end
-        rescue Timeout::Error, Errno::ETIMEDOUT
-          raise TransportPhaseTimeout.new("websocket_handshake")
-        end
         status = response[/\AHTTP\/\d\.\d\s+(\d+)/, 1].to_i
 
         unless status == 101
