@@ -26,6 +26,10 @@ module ::LiveMetrics
 
     skip_before_action :check_xhr, raise: false
 
+    # Track only aggregate status/latency for public read endpoints. The
+    # callback wraps authorization and rate-limit failures as well.
+    prepend_around_action :measure_public_api, only: %i[directory badge_status live_preview user_cards]
+
     before_action :ensure_enabled
     before_action :ensure_logged_in, only: %i[me live_preview update_me update_account activate_account reconnect_account connect_hyperate disconnect_hyperate user_search add_audience_user remove_audience_user update_activity clear_activity]
     before_action :ensure_logged_in, only: %i[plugin_config directory badge_status], if: -> { SiteSetting.live_metrics_require_login_to_view_page }
@@ -551,6 +555,33 @@ module ::LiveMetrics
 
     private
 
+    def measure_public_api
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+      failed_status = nil
+      begin
+        yield
+      rescue RateLimiter::LimitExceeded
+        failed_status = 429
+        raise
+      rescue Discourse::NotLoggedIn, Discourse::InvalidAccess
+        failed_status = 403
+        raise
+      rescue Discourse::NotFound
+        failed_status = 404
+        raise
+      rescue StandardError
+        failed_status = 500
+        raise
+      ensure
+        duration_ms = ((Process.clock_gettime(Process::CLOCK_MONOTONIC) - started) * 1000).round
+        ::LiveMetrics::OperationalMetrics.api_request(
+          endpoint: action_name,
+          status: failed_status || response.status,
+          duration_ms: duration_ms,
+        )
+      end
+    end
+
     def enforce_request_rate_limit
       limiter_action = RATE_LIMIT_ACTIONS.fetch(action_name)
       ::LiveMetrics::RequestRateLimiter.perform!(
@@ -1006,29 +1037,48 @@ module ::LiveMetrics
     end
 
     def visible_live_directory_entries(current_state_only: false)
-      accounts = ::LiveMetrics::ProviderAccount
+      limit = SiteSetting.live_metrics_directory_limit.to_i
+      return [] if limit <= 0
+
+      # Apply the display limit to actually visible, live entries, not to
+      # connected accounts. An older account must not disappear merely because
+      # many newer accounts are currently inactive or hidden from this viewer.
+      candidates = ::LiveMetrics::ProviderAccount
         .enabled_providers
         .active
         .directory_enabled
         .includes(user: :groups)
-        .order(updated_at: :desc)
-        .limit(SiteSetting.live_metrics_directory_limit.to_i)
-        .to_a
+        .order(updated_at: :desc, id: :desc)
 
-      visible_accounts = accounts.select { |account| can_view_account?(account, surface: :directory) }
-      live_by_account_id =
-        if current_state_only
-          current_state_live_payloads_for(visible_accounts)
-        else
-          live_payloads_for(visible_accounts)
+      entries = []
+      offset = 0
+      batch_size = [limit, 100].min
+
+      loop do
+        batch = candidates.limit(batch_size).offset(offset).to_a
+        break if batch.empty?
+
+        offset += batch.length
+        visible_accounts = batch.select { |account| can_view_account?(account, surface: :directory) }
+        live_by_account_id =
+          if current_state_only
+            current_state_live_payloads_for(visible_accounts)
+          else
+            live_payloads_for(visible_accounts)
+          end
+
+        visible_accounts.each do |account|
+          live = live_by_account_id[account.id]
+          next unless directory_live_payload?(live)
+
+          entries << [account, live]
+          return entries if entries.length >= limit
         end
 
-      visible_accounts.filter_map do |account|
-        live = live_by_account_id[account.id]
-        next unless directory_live_payload?(live)
-
-        [account, live]
+        break if batch.length < batch_size
       end
+
+      entries
     end
 
     def current_state_live_payloads_for(accounts)

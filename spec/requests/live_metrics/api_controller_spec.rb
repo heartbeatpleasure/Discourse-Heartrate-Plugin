@@ -220,6 +220,74 @@ RSpec.describe "LiveMetrics API", type: :request do
     expect(response.parsed_body.dig("account", "live", "heart_rate")).to eq(79)
   end
 
+  it "applies the directory limit only after checking privacy and live status" do
+    SiteSetting.live_metrics_directory_limit = 1
+    account.update!(visibility: "logged_in", show_in_directory: true)
+    account.update_columns(updated_at: 4.days.ago)
+    write_live_reading(heart_rate: 83)
+
+    newer_accounts = []
+    begin
+      private_account = LiveMetrics::ProviderAccount.create!(
+        user: new_user,
+        provider: LiveMetrics::ProviderAccount::PROVIDER_HYPERATE,
+        provider_uid: "private-newer-device",
+        visibility: "private",
+        active: true,
+        show_in_directory: true,
+      )
+      newer_accounts << private_account
+      LiveMetrics::CurrentStateStore.write(
+        private_account,
+        status: "live",
+        heart_rate: 91,
+        measured_at_ms: (Time.zone.now.to_f * 1000).to_i,
+      )
+
+      idle_account = LiveMetrics::ProviderAccount.create!(
+        user: other_viewer,
+        provider: LiveMetrics::ProviderAccount::PROVIDER_HYPERATE,
+        provider_uid: "idle-newer-device",
+        visibility: "logged_in",
+        active: true,
+        show_in_directory: true,
+      )
+      newer_accounts << idle_account
+
+      sign_in(viewer)
+      expect(directory_usernames).to eq([user.username])
+      expect(status_count).to eq(1)
+    ensure
+      newer_accounts.each { |candidate| LiveMetrics::CurrentStateStore.delete(candidate) }
+    end
+  end
+
+  it "does not exceed the final directory limit when more accounts are live" do
+    SiteSetting.live_metrics_directory_limit = 1
+    account.update!(visibility: "logged_in", show_in_directory: true)
+    write_live_reading
+
+    second_account = LiveMetrics::ProviderAccount.create!(
+      user: new_user,
+      provider: LiveMetrics::ProviderAccount::PROVIDER_HYPERATE,
+      provider_uid: "second-live-device",
+      visibility: "logged_in",
+      active: true,
+      show_in_directory: true,
+    )
+    LiveMetrics::CurrentStateStore.write(
+      second_account,
+      status: "live",
+      heart_rate: 94,
+      measured_at_ms: (Time.zone.now.to_f * 1000).to_i,
+    )
+    sign_in(viewer)
+    expect(directory_usernames.length).to eq(1)
+    expect(status_count).to eq(1)
+  ensure
+    LiveMetrics::CurrentStateStore.delete(second_account) if second_account
+  end
+
   it "hides private readings from regular members on the overview and user cards" do
     account.update!(
       visibility: "private",

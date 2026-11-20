@@ -21,6 +21,15 @@ RSpec.describe LiveMetrics::AdminHealth do
     LiveMetrics::PulsoidStreamingRegistry.clear_health
   end
 
+  it "includes only aggregate directory and diagnostic data" do
+    described_class.summary.tap do |summary|
+      expect(summary.dig(:directory, :limit)).to eq(SiteSetting.live_metrics_directory_limit)
+      expect(summary[:diagnostics].keys).to include(:last_15m, :last_1h, :last_24h)
+      expect(summary[:recent_operational_events]).to be_an(Array)
+      expect(JSON.generate(summary[:diagnostics])).not_to match(/device_id|username|account_id|heart_rate|access_token/)
+    end
+  end
+
   it "keeps the legacy HypeRate collector alias and exposes separate collectors" do
     summary = described_class.summary
 

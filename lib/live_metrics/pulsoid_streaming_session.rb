@@ -34,6 +34,7 @@ module ::LiveMetrics
       @last_successful_join_at_ms = nil
       @last_reconnect_reason = "none"
       @last_reconnect_at_ms = nil
+      @failure_started_monotonic = nil
       @known_last_error = :unknown
       @last_written_measured_at_ms = nil
     end
@@ -261,6 +262,8 @@ module ::LiveMetrics
             reconnect_attempt += 1 unless long_wait_classification?(classification_for(e))
             sleep_interruptibly(retry_delay_for(e, reconnect_attempt))
           rescue IOError, EOFError, SystemCallError, OpenSSL::SSL::SSLError, Timeout::Error => e
+            phase = e.respond_to?(:phase) ? e.phase : (connected? ? "active_socket" : "unknown")
+            ::LiveMetrics::OperationalMetrics.transport_failure(provider: "pulsoid", phase: phase)
             break if stop_requested? || !session_current?
 
             reconnect_attempt = 0 if stable_connection?(connected_at_monotonic)
@@ -494,12 +497,19 @@ module ::LiveMetrics
     def record_connected
       joined_at_ms = current_time_ms
       recovered = false
+      recovery_ms = nil
       @mutex.synchronize do
         recovered = @last_successful_join_at_ms.present?
         @status = :connected
         @stalled = false
         @last_successful_join_at_ms = joined_at_ms
+        if @failure_started_monotonic
+          recovery_ms = ((monotonic_now - @failure_started_monotonic) * 1000).round
+          @failure_started_monotonic = nil
+        end
       end
+      ::LiveMetrics::OperationalMetrics.recovery(provider: "pulsoid", duration_ms: recovery_ms) if recovery_ms
+
       record_stream_event(event: "stream_join", result: recovered ? "recovered" : "success")
     end
 
@@ -529,7 +539,9 @@ module ::LiveMetrics
         @stalled = true if stalled
         @last_reconnect_reason = sanitized_reason
         @last_reconnect_at_ms = current_time_ms
+        @failure_started_monotonic ||= monotonic_now if ::LiveMetrics::OperationalMetrics::RECOVERY_REASONS.include?(sanitized_reason)
       end
+      ::LiveMetrics::OperationalMetrics.reconnect(provider: "pulsoid", reason: sanitized_reason)
       record_stream_event(
         event: "stream_reconnect",
         result: sanitized_reason,
@@ -542,7 +554,9 @@ module ::LiveMetrics
       @mutex.synchronize do
         @last_reconnect_reason = sanitized_reason
         @last_reconnect_at_ms = current_time_ms
+        @failure_started_monotonic ||= monotonic_now if ::LiveMetrics::OperationalMetrics::RECOVERY_REASONS.include?(sanitized_reason)
       end
+      ::LiveMetrics::OperationalMetrics.reconnect(provider: "pulsoid", reason: sanitized_reason)
       record_stream_event(
         event: "stream_reconnect",
         result: sanitized_reason,

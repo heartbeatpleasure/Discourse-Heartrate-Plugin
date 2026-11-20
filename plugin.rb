@@ -58,6 +58,7 @@ after_initialize do
   require_relative "lib/live_metrics/pulsoid_token_manager"
   require_relative "lib/live_metrics/user_lifecycle_cleanup"
   require_relative "lib/live_metrics/admin_event_log"
+  require_relative "lib/live_metrics/operational_metrics"
   require_relative "lib/live_metrics/hyperate_streaming_registry"
   require_relative "lib/live_metrics/pulsoid_streaming_registry"
   require_relative "lib/live_metrics/refresh_coordinator"

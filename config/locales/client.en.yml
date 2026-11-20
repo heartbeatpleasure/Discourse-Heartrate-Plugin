@@ -40,6 +40,30 @@ en:
           activity_description: "Aggregate counters reported by the currently managed sessions. They may reset when a session is replaced or the collector restarts, and contain no heart-rate values or account identifiers."
           operational_title: "Operational events"
           operational_description: "Latest privacy-safe join and reconnect metadata, plus transport and event freshness."
+          telemetry:
+            title: "Connection and API diagnostics"
+            description: "Short-lived aggregate counters for streaming reconnects and public API requests. New counters start at zero after deployment; existing collector totals remain separate."
+            no_data: "Monitoring data is not yet available."
+            reconnect_total: "%{count} reconnects"
+            recoveries: "%{count} recovered connections, %{average} ms average recovery"
+            no_recoveries: "No measured recoveries"
+            requests: "%{count} requests"
+            api_detail: "HTTP 429: %{rate_limit}, HTTP 5xx: %{errors}, average response time: %{latency} ms"
+            directory_limit: "Community overview limit"
+            directory_candidates: "%{count} active accounts have directory sharing enabled, before privacy and live-status filtering."
+            recent_title: "Recent connection warnings"
+            recent_description: "Most recent provider reconnect warnings from the bounded event log; these do not establish whether an individual stream recovered."
+            event_note: "Provider-wide event metadata; no account or device identity recorded"
+            no_recent: "No recent connection warnings recorded."
+            periods:
+              last_15m: "Last 15 minutes"
+              last_1h: "Last hour"
+              last_24h: "Last 24 hours"
+            endpoints:
+              directory: "Community directory API"
+              badge_status: "Navigation status API"
+              live_preview: "Live preview API"
+              user_cards: "User cards API"
           configuration_title: "Configuration"
           configuration_description: "Read-only values that determine how the current Heartrate acquisition paths operate. Secrets and endpoint URLs are intentionally omitted."
           privacy_title: "Privacy and retention"
@@ -115,7 +139,7 @@ en:
             stream_ended: "Stream ended"
             token_refresh_due: "Token refresh due"
             transport_stalled: "Transport stalled"
-            no_data: "Provider stream ended without data"
+            no_data: "No recent reading (automatic stream refresh)"
             transport_error: "Transport error"
             authorization_failed: "Authorization failed"
             subscription_required: "Subscription required"
@@ -162,6 +186,12 @@ en:
             health_payload_detail: "Counts, ages, bounded status enums, and configuration booleans; no personal or credential data."
 
           warnings:
+            recent_transport_errors:
+              title: "Repeated provider transport failures"
+              description: "%{provider} registered %{count} transport errors or stalls during the last 15 minutes. Review the connection diagnostics below."
+            recent_api_failures:
+              title: "Repeated Heartrate API errors"
+              description: "%{count} server-side HTTP 5xx responses were registered during the last 15 minutes. Review the endpoint diagnostics below."
             plugin_disabled:
               title: "Heartrate is disabled"
               description: "The plugin is disabled, so realtime collection is not expected to run."

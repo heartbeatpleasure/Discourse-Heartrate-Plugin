@@ -86,7 +86,7 @@ plugins:
     client: true
 
   live_metrics_directory_limit:
-    default: 50
+    default: 100
     type: integer
     min: 1
     max: 200

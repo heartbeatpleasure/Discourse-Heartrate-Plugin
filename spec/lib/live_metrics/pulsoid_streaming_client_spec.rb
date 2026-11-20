@@ -45,6 +45,18 @@ RSpec.describe LiveMetrics::PulsoidStreamingClient do
       .new(bytes)
   end
 
+  it "classifies TCP timeouts without exposing credentials" do
+    described_class.stubs(:validated_access_token!).returns("safe-token")
+    Socket.expects(:tcp).raises(Errno::ETIMEDOUT)
+
+    expect do
+      described_class.open_socket(URI.parse("wss://dev.pulsoid.net/api/v1/data/real_time"), "safe-token")
+    end.to raise_error(described_class::TransportPhaseTimeout) { |error|
+      expect(error.phase).to eq("tcp")
+      expect(error.message).not_to include("safe-token")
+    }
+  end
+
   it "treats a WebSocket URL containing credentials as non-operational" do
     SiteSetting.live_metrics_pulsoid_ws_url =
       "wss://dev.pulsoid.net/api/v1/data/real_time?access_token=must-not-be-used"

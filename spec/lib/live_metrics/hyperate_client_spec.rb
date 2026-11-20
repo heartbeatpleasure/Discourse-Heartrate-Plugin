@@ -59,6 +59,17 @@ RSpec.describe LiveMetrics::HypeRateClient do
     expect(described_class.read_latest_heart_rate_from_uri("device", candidate)).to eq(87)
   end
 
+  it "classifies a timed-out TCP connection without leaking a device identifier" do
+    Socket.expects(:tcp).raises(Errno::ETIMEDOUT)
+
+    expect do
+      described_class.open_socket(URI.parse("wss://app.hyperate.io/ws/test-device"))
+    end.to raise_error(described_class::TransportPhaseTimeout) { |error|
+      expect(error.phase).to eq("tcp")
+      expect(error.message).not_to include("test-device")
+    }
+  end
+
   it "uses the configured HypeRate data-read timeout" do
     expect(described_class.read_timeout_seconds).to eq(15)
   end

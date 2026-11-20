@@ -40,6 +40,15 @@ module ::LiveMetrics
     class ProtocolError < Error; end
     class StreamClosed < Error; end
     class StreamStalled < Error; end
+
+    class TransportPhaseTimeout < Timeout::Error
+      attr_reader :phase
+
+      def initialize(phase)
+        @phase = phase
+        super("Pulsoid transport timed out during #{phase}.")
+      end
+    end
     class ProviderError < Error; end
 
     # Preserves WebSocket bytes that arrive in the same packet as the HTTP 101
@@ -210,8 +219,12 @@ module ::LiveMetrics
         reject_sensitive_query!(uri)
         token = validated_access_token!(access_token)
         tcp =
-          Timeout.timeout(CONNECT_TIMEOUT_SECONDS) do
-            Socket.tcp(uri.host, uri.port, connect_timeout: CONNECT_TIMEOUT_SECONDS)
+          begin
+            Timeout.timeout(CONNECT_TIMEOUT_SECONDS) do
+              Socket.tcp(uri.host, uri.port, connect_timeout: CONNECT_TIMEOUT_SECONDS)
+            end
+          rescue Timeout::Error, Errno::ETIMEDOUT
+            raise TransportPhaseTimeout.new("tcp")
           end
 
         context = OpenSSL::SSL::SSLContext.new
@@ -220,7 +233,11 @@ module ::LiveMetrics
         socket = OpenSSL::SSL::SSLSocket.new(tcp, context)
         socket.hostname = uri.host if socket.respond_to?(:hostname=)
         socket.sync_close = true
-        Timeout.timeout(CONNECT_TIMEOUT_SECONDS) { socket.connect }
+        begin
+          Timeout.timeout(CONNECT_TIMEOUT_SECONDS) { socket.connect }
+        rescue Timeout::Error, Errno::ETIMEDOUT
+          raise TransportPhaseTimeout.new("tls")
+        end
 
         key = Base64.strict_encode64(SecureRandom.random_bytes(16))
         path = uri.path.presence || "/"
@@ -239,8 +256,14 @@ module ::LiveMetrics
           "",
         ].join("\r\n")
 
-        socket.write(request)
-        response, remaining_bytes = read_http_response(socket)
+        begin
+          Timeout.timeout(CONNECT_TIMEOUT_SECONDS) do
+            socket.write(request)
+            response, remaining_bytes = read_http_response(socket)
+          end
+        rescue Timeout::Error, Errno::ETIMEDOUT
+          raise TransportPhaseTimeout.new("websocket_handshake")
+        end
         status = response[/\AHTTP\/\d\.\d\s+(\d+)/, 1].to_i
 
         unless status == 101

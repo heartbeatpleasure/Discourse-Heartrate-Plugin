@@ -392,6 +392,134 @@ export default class AdminPluginsLiveMetricsHealthController extends Controller 
     });
   }
 
+  collectorRowsFor(provider) {
+    const section = this.collectorSections.find((item) => item.provider === provider);
+    if (!section) {
+      return [];
+    }
+    return [
+      ...section.summaryCards.map((card) => ({ label: card.label, value: card.value, detail: card.detail })),
+      ...section.activityCards.map((card) => ({ label: card.label, value: card.value, detail: "" })),
+      ...section.operationalRows,
+    ];
+  }
+
+  get hyperateTitle() {
+    return i18n("admin.live_metrics.health.collector_section.title", {
+      provider: this.providerLabel("hyperate"),
+    });
+  }
+
+  get hyperateDescription() {
+    return i18n("admin.live_metrics.health.collector_section.description", {
+      provider: this.providerLabel("hyperate"),
+    });
+  }
+
+  get pulsoidTitle() {
+    return i18n("admin.live_metrics.health.collector_section.title", {
+      provider: this.providerLabel("pulsoid"),
+    });
+  }
+
+  get pulsoidDescription() {
+    return i18n("admin.live_metrics.health.collector_section.description", {
+      provider: this.providerLabel("pulsoid"),
+    });
+  }
+
+  get hyperateRows() {
+    return this.collectorRowsFor("hyperate");
+  }
+
+  get pulsoidRows() {
+    return this.collectorRowsFor("pulsoid");
+  }
+
+  // Flat cards intentionally avoid nested dynamic template collections. Each
+  // provider/endpoint has independent, privacy-safe counters per time window.
+  get telemetryRows() {
+    const keys = ["last_15m", "last_1h", "last_24h"];
+    const endpoints = ["directory", "badge_status", "live_preview", "user_cards"];
+    const rows = [];
+
+    for (const key of keys) {
+      const window = this.data?.diagnostics?.[key];
+      const period = i18n(`admin.live_metrics.health.telemetry.periods.${key}`);
+      if (!window?.available) {
+        rows.push({
+          label: period,
+          value: i18n("admin.live_metrics.health.not_available"),
+          detail: i18n("admin.live_metrics.health.telemetry.no_data"),
+        });
+        continue;
+      }
+
+      for (const provider of PROVIDERS) {
+        const data = window.providers?.[provider] || {};
+        const reasons = data.reconnects || {};
+        const total = Object.values(reasons).reduce((sum, count) => sum + Number(count || 0), 0);
+        const breakdown = Object.entries(reasons)
+          .filter(([reason, count]) => Number(count) > 0 && RECONNECT_REASON_KEYS.has(reason))
+          .map(([reason, count]) => `${i18n(`admin.live_metrics.health.reconnect_reasons.${reason}`)}: ${formatNumber(count)}`);
+        const phases = Object.entries(data.transport_phases || {})
+          .filter(([, count]) => Number(count) > 0)
+          .map(([phase, count]) => `${phase}: ${formatNumber(count)}`);
+        const recovery = data.recovery_count
+          ? i18n("admin.live_metrics.health.telemetry.recoveries", {
+              count: formatNumber(data.recovery_count),
+              average: formatNumber(data.average_recovery_ms),
+            })
+          : i18n("admin.live_metrics.health.telemetry.no_recoveries");
+        rows.push({
+          label: `${period} · ${this.providerLabel(provider)}`,
+          value: i18n("admin.live_metrics.health.telemetry.reconnect_total", { count: formatNumber(total) }),
+          detail: [...breakdown, ...phases, recovery].join(" · ") || recovery,
+        });
+      }
+
+      for (const endpoint of endpoints) {
+        const data = window.api?.[endpoint] || {};
+        rows.push({
+          label: `${period} · ${i18n(`admin.live_metrics.health.telemetry.endpoints.${endpoint}`)}`,
+          value: i18n("admin.live_metrics.health.telemetry.requests", { count: formatNumber(data.requests) }),
+          detail: i18n("admin.live_metrics.health.telemetry.api_detail", {
+            rate_limit: formatNumber(data.http_429),
+            errors: formatNumber(data.http_5xx),
+            latency: data.average_ms === null || data.average_ms === undefined
+              ? "—"
+              : formatNumber(data.average_ms),
+          }),
+        });
+      }
+    }
+    return rows;
+  }
+
+  get recentOperationalEvents() {
+    return (this.data?.recent_operational_events || []).map((event) => {
+      const reason = RECONNECT_REASON_KEYS.has(String(event.reason)) ? event.reason : "unknown";
+      return {
+        label: `${formatDateTime(event.occurred_at)} · ${this.providerLabel(event.provider === "pulsoid" ? "pulsoid" : "hyperate")}`,
+        value: i18n(`admin.live_metrics.health.reconnect_reasons.${reason}`),
+        detail: i18n("admin.live_metrics.health.telemetry.event_note"),
+      };
+    });
+  }
+
+  get directoryDiagnostic() {
+    const directory = this.data?.directory || {};
+    return {
+      label: i18n("admin.live_metrics.health.telemetry.directory_limit"),
+      value: formatNumber(directory.limit),
+      detail: directory.eligible_accounts === null || directory.eligible_accounts === undefined
+        ? i18n("admin.live_metrics.health.not_available")
+        : i18n("admin.live_metrics.health.telemetry.directory_candidates", {
+            count: formatNumber(directory.eligible_accounts),
+          }),
+    };
+  }
+
   get configurationRows() {
     const configuration = this.data?.configuration || {};
     return [

@@ -56,6 +56,15 @@ module ::LiveMetrics
     class ReadingRecoveryDue < NoHeartRateData; end
     class StreamStalled < NoHeartRateData; end
 
+    class TransportPhaseTimeout < Timeout::Error
+      attr_reader :phase
+
+      def initialize(phase)
+        @phase = phase
+        super("HypeRate transport timed out during #{phase}.")
+      end
+    end
+
     # Preserves WebSocket bytes that arrive in the same packet as the HTTP 101
     # response. Without this buffer, an immediate join reply or heart-rate event
     # can be consumed during the handshake and silently discarded.
@@ -465,14 +474,23 @@ module ::LiveMetrics
 
     def self.open_socket(uri)
       uri = ::LiveMetrics::ProviderTransport.hyperate_wss_uri!(uri.to_s)
-      tcp = Socket.tcp(uri.host, uri.port, connect_timeout: connect_timeout_seconds)
+      tcp =
+        begin
+          Socket.tcp(uri.host, uri.port, connect_timeout: connect_timeout_seconds)
+        rescue Timeout::Error, Errno::ETIMEDOUT
+          raise TransportPhaseTimeout.new("tcp")
+        end
 
       context = OpenSSL::SSL::SSLContext.new
       context.set_params(verify_mode: OpenSSL::SSL::VERIFY_PEER)
       socket = OpenSSL::SSL::SSLSocket.new(tcp, context)
       socket.hostname = uri.host if socket.respond_to?(:hostname=)
       socket.sync_close = true
-      socket.connect
+      begin
+        Timeout.timeout(connect_timeout_seconds) { socket.connect }
+      rescue Timeout::Error, Errno::ETIMEDOUT
+        raise TransportPhaseTimeout.new("tls")
+      end
 
       key = Base64.strict_encode64(SecureRandom.random_bytes(16))
       path = uri.path.presence || "/"
@@ -491,8 +509,14 @@ module ::LiveMetrics
         ""
       ].join("\r\n")
 
-      socket.write(request)
-      response, remaining_bytes = read_http_response(socket)
+      begin
+        Timeout.timeout(connect_timeout_seconds) do
+          socket.write(request)
+          response, remaining_bytes = read_http_response(socket)
+        end
+      rescue Timeout::Error, Errno::ETIMEDOUT
+        raise TransportPhaseTimeout.new("websocket_handshake")
+      end
       status = response[/\AHTTP\/\d\.\d\s+(\d+)/, 1].to_i
 
       raise Unauthorized.new("HypeRate authorization failed", status: status, body: safe_body(response)) if [401, 403].include?(status)

@@ -17,7 +17,9 @@ module ::LiveMetrics
           hyperate: hyperate_collector_payload(generated_at, configuration),
           pulsoid: pulsoid_collector_payload(generated_at, configuration),
         }
+        diagnostics = ::LiveMetrics::OperationalMetrics.summary
         warnings = build_warnings(configuration, accounts, collectors)
+        warnings.concat(diagnostic_warnings(diagnostics))
         overall = overall_payload(configuration, warnings, collectors)
 
         {
@@ -29,6 +31,9 @@ module ::LiveMetrics
           collector: collectors[:hyperate],
           collectors: collectors,
           accounts: accounts,
+          directory: directory_payload,
+          diagnostics: diagnostics,
+          recent_operational_events: recent_operational_events,
           configuration: configuration,
           storage: storage_payload,
           privacy: {
@@ -40,6 +45,38 @@ module ::LiveMetrics
       end
 
       private
+
+      # Generic, non-viewer-specific capacity information; never enumerate users.
+      def directory_payload
+        {
+          limit: integer_setting(:live_metrics_directory_limit),
+          eligible_accounts: provider_accounts_table_ready? ?
+            ::LiveMetrics::ProviderAccount.enabled_providers.active.directory_enabled.count : nil,
+        }
+      rescue => e
+        ::LiveMetrics::SafeLog.warn("admin_health_directory_counts_failed", error: e)
+        { limit: integer_setting(:live_metrics_directory_limit), eligible_accounts: nil }
+      end
+
+      def recent_operational_events
+        ::LiveMetrics::AdminEventLog.recent(limit: 100)
+          .select do |event|
+            event[:event] == "stream_reconnect" &&
+              ::LiveMetrics::OperationalMetrics::RECOVERY_REASONS.include?(event[:result])
+          end
+          .first(12)
+          .map do |event|
+            {
+              provider: event[:provider],
+              reason: event[:result],
+              occurred_at: event[:occurred_at],
+              severity: event[:severity],
+            }
+          end
+      rescue => e
+        ::LiveMetrics::SafeLog.warn("admin_health_recent_events_failed", error: e)
+        []
+      end
 
       def configuration_payload
         {
@@ -275,6 +312,24 @@ module ::LiveMetrics
         warnings.concat(
           pulsoid_warnings(configuration, accounts, collectors.fetch(:pulsoid)),
         )
+        warnings
+      end
+
+      # Normal no_data refreshes are intentionally excluded. Only repeated
+      # transport failures or public API failures warrant a new warning.
+      def diagnostic_warnings(diagnostics)
+        recent = diagnostics.dig(:last_15m)
+        return [] unless recent&.dig(:available)
+
+        warnings = []
+        { "hyperate" => "HypeRate", "pulsoid" => "Pulsoid" }.each do |provider, label|
+          count = recent.dig(:providers, provider, :reconnects, "transport_error").to_i +
+            recent.dig(:providers, provider, :reconnects, "transport_stalled").to_i
+          warnings << warning(:recent_transport_errors, :warning, provider: label, count: count) if count >= 10
+        end
+
+        api_errors = (recent[:api] || {}).values.sum { |api| api[:http_5xx].to_i }
+        warnings << warning(:recent_api_failures, :warning, count: api_errors) if api_errors >= 5
         warnings
       end
 
