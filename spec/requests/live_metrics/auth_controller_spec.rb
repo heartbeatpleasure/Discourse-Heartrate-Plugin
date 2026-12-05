@@ -97,6 +97,7 @@ RSpec.describe "LiveMetrics Pulsoid OAuth", type: :request do
       active: true,
       visibility: "logged_in",
       show_on_user_card: true,
+      show_on_streamer_card: true,
       show_in_directory: true,
       show_on_profile: false,
     )
@@ -110,6 +111,7 @@ RSpec.describe "LiveMetrics Pulsoid OAuth", type: :request do
       visibility: "private",
       show_on_profile: false,
       show_on_user_card: false,
+      show_on_streamer_card: false,
       show_in_directory: false,
       active: true,
       provider_uid: "private-provider-identity",
@@ -129,6 +131,7 @@ RSpec.describe "LiveMetrics Pulsoid OAuth", type: :request do
     expect(existing.reload).to have_attributes(
       visibility: "private",
       show_on_user_card: false,
+      show_on_streamer_card: false,
       show_in_directory: false,
       show_on_profile: false,
       provider_uid: nil,

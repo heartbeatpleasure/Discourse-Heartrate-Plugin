@@ -81,6 +81,10 @@ plugins:
     type: list
     client: false
 
+  live_metrics_show_on_streamer_cards:
+    default: true
+    client: true
+
   live_metrics_directory_enabled:
     default: true
     client: true

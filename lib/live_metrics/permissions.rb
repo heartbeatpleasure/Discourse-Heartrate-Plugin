@@ -88,6 +88,7 @@ module ::LiveMetrics
         visibility: default_visibility_id,
         show_on_profile: false,
         show_on_user_card: true,
+        show_on_streamer_card: true,
         show_in_directory: true,
       }
     end

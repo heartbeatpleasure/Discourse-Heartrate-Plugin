@@ -23,6 +23,7 @@ en:
     live_metrics_activity_fixed_duration_minutes: "Duration in minutes when activity expiration mode is fixed."
     live_metrics_activity_duration_overrides: "Optional default durations by exact activity label, written as Label:minutes (e.g. Sleeping:480). Values must match the available durations."
     live_metrics_activity_duration_overrides_title: "Default duration overrides by activity"
+    live_metrics_show_on_streamer_cards: "Allow live heart-rate readings on active Streamers cards. Requires the Streamers integration and respects provider sharing preferences and audience permissions."
     live_metrics_directory_enabled: "Enable the Heartrate overview/directory."
     live_metrics_directory_limit: "Maximum number of accounts shown in the Heartrate directory."
     live_metrics_poll_interval_seconds: "Frontend refresh interval, in seconds, for the live preview, Heartrate overview, profiles and user cards. This controls browser requests to Discourse, not provider refreshes."

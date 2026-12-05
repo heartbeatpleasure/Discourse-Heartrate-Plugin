@@ -2,7 +2,7 @@
 
 module ::LiveMetrics
   class UserLifecycleCleanup
-    SHARING_COLUMNS = %i[active show_on_profile show_in_directory show_on_user_card].freeze
+    SHARING_COLUMNS = %i[active show_on_profile show_in_directory show_on_user_card show_on_streamer_card].freeze
 
     class << self
       # Permanently removes all locally stored Live Metrics data for a user.

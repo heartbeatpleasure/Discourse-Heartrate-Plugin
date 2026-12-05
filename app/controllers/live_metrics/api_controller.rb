@@ -492,7 +492,8 @@ module ::LiveMetrics
 
       popup_usernames = normalized_usernames_param(:usernames)
       directory_usernames = normalized_usernames_param(:directory_usernames)
-      requested_usernames = (popup_usernames + directory_usernames).uniq.first(USER_CARD_BATCH_LIMIT)
+      streamer_usernames = normalized_usernames_param(:streamer_usernames)
+      requested_usernames = (popup_usernames + directory_usernames + streamer_usernames).uniq.first(USER_CARD_BATCH_LIMIT)
 
       if requested_usernames.blank?
         return live_metrics_render_json(readings: [], generated_at: Time.zone.now.iso8601)
@@ -511,12 +512,24 @@ module ::LiveMetrics
         .order(updated_at: :desc)
         .each_with_object({}) { |account, memo| memo[account.user_id] ||= account }
 
+      # Only resolve live-stream status when a requested account is otherwise
+      # eligible. The optional integration fails closed without affecting the
+      # existing popup and directory surfaces.
+      streamer_usernames = streamer_usernames.select do |username|
+        user = users_by_username[username]
+        user && can_view_account?(accounts_by_user_id[user.id], surface: :streamer_card)
+      end
+      stream_snapshot = ::LiveMetrics::StreamerCards.live_snapshot(current_user) if streamer_usernames.present?
+      live_user_ids = stream_snapshot ? stream_snapshot[:user_ids] : []
+      streamer_usernames.select! { |username| live_user_ids.include?(users_by_username[username].id) }
+
       visible_accounts = accounts_by_user_id.values.select do |account|
         username_lower = account.user&.username_lower
         next false if username_lower.blank?
 
         (popup_usernames.include?(username_lower) && can_view_account?(account, surface: :user_card)) ||
-          (directory_usernames.include?(username_lower) && can_view_account?(account, surface: :directory))
+          (directory_usernames.include?(username_lower) && can_view_account?(account, surface: :directory)) ||
+          streamer_usernames.include?(username_lower)
       end
       live_by_account_id = live_payloads_for(visible_accounts)
       activities_by_user_id = ::LiveMetrics::Activity.active_for_users(visible_accounts.map(&:user_id))
@@ -538,6 +551,16 @@ module ::LiveMetrics
         live_by_account_id,
         activities_by_user_id,
         :directory,
+      )
+      append_user_card_readings!(
+        readings,
+        streamer_usernames,
+        users_by_username,
+        accounts_by_user_id,
+        live_by_account_id,
+        {},
+        :streamer_card,
+        expires_at_ms: stream_snapshot&.dig(:expires_at_ms),
       )
 
       live_metrics_render_json(readings: readings, generated_at: Time.zone.now.iso8601)
@@ -682,7 +705,7 @@ module ::LiveMetrics
 
     def provider_accounts_table_ready?
       ::LiveMetrics::ProviderAccount.table_exists? &&
-        %w[active show_on_user_card].all? { |column| ::LiveMetrics::ProviderAccount.column_names.include?(column) }
+        %w[active show_on_user_card show_on_streamer_card].all? { |column| ::LiveMetrics::ProviderAccount.column_names.include?(column) }
     rescue => e
       ::LiveMetrics::SafeLog.warn("provider_account_table_check_failed", error: e)
       false
@@ -771,6 +794,7 @@ module ::LiveMetrics
       }
 
       if surface == :self
+        payload[:show_on_streamer_card] = account.show_on_streamer_card
         payload[:audience] = {
           specific_users: audience_users_payload(account.specific_user_ids),
           blocked_users: audience_users_payload(account.blocked_user_ids, exclude_staff: true),
@@ -1027,6 +1051,7 @@ module ::LiveMetrics
 
       account.show_on_profile = boolean_param(:show_on_profile, default: account.show_on_profile)
       account.show_on_user_card = boolean_param(:show_on_user_card, default: account.show_on_user_card)
+      account.show_on_streamer_card = boolean_param(:show_on_streamer_card, default: account.show_on_streamer_card)
       account.show_in_directory = boolean_param(:show_in_directory, default: account.show_in_directory)
       account.save!
     rescue ActiveRecord::RecordInvalid => e
@@ -1103,6 +1128,8 @@ module ::LiveMetrics
         return false unless account.show_on_profile
       when :user_card
         return false unless account.show_on_user_card
+      when :streamer_card
+        return false unless SiteSetting.live_metrics_show_on_streamer_cards && account.show_on_streamer_card
       end
 
       ::LiveMetrics::Permissions.can_view_account?(account, current_user)
@@ -1128,7 +1155,8 @@ module ::LiveMetrics
       accounts_by_user_id,
       live_by_account_id,
       activities_by_user_id,
-      surface
+      surface,
+      expires_at_ms: nil
     )
       usernames.each do |username_lower|
         user = users_by_username[username_lower]
@@ -1141,7 +1169,14 @@ module ::LiveMetrics
         next unless directory_live_payload?(live)
         next unless live[:heart_rate].to_i.positive?
 
-        rows << user_card_live_payload(user, live, surface, activities_by_user_id[user.id])
+        reading = user_card_live_payload(user, live, surface, activities_by_user_id[user.id])
+        if expires_at_ms
+          # Do not let a cached BPM outlive the last confirmed live stream.
+          next unless reading[:expires_at_ms].to_i.positive?
+          reading[:expires_at_ms] = [reading[:expires_at_ms].to_i, expires_at_ms.to_i].min
+          next if reading[:expires_at_ms] <= (Time.now.to_f * 1000).to_i
+        end
+        rows << reading
       end
     end
 

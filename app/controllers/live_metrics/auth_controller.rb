@@ -334,7 +334,7 @@ module ::LiveMetrics
 
     def provider_accounts_table_ready?
       ::LiveMetrics::ProviderAccount.table_exists? &&
-        %w[active show_on_user_card].all? { |column| ::LiveMetrics::ProviderAccount.column_names.include?(column) }
+        %w[active show_on_user_card show_on_streamer_card].all? { |column| ::LiveMetrics::ProviderAccount.column_names.include?(column) }
     rescue => e
       ::LiveMetrics::SafeLog.warn("provider_account_table_check_failed", error: e)
       false

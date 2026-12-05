@@ -95,7 +95,7 @@ RSpec.describe "LiveMetrics API", type: :request do
     expect(response.parsed_body.dig("account", "live", "heart_rate")).to be_nil
   end
 
-  it "enables overview and user-card sharing for a new HypeRate connection" do
+  it "enables overview, user-card and streamer-card sharing for a new HypeRate connection" do
     SiteSetting.live_metrics_async_current_readings_enabled = false
     SiteSetting.live_metrics_allowed_visibility_options = "private|logged_in"
     sign_in(new_user)
@@ -115,6 +115,7 @@ RSpec.describe "LiveMetrics API", type: :request do
       active: true,
       visibility: "logged_in",
       show_on_user_card: true,
+      show_on_streamer_card: true,
       show_in_directory: true,
       show_on_profile: false,
     )
@@ -125,6 +126,7 @@ RSpec.describe "LiveMetrics API", type: :request do
     account.update!(
       visibility: "private",
       show_on_user_card: false,
+      show_on_streamer_card: false,
       show_in_directory: false,
       show_on_profile: false,
     )
@@ -139,6 +141,7 @@ RSpec.describe "LiveMetrics API", type: :request do
     expect(account.reload).to have_attributes(
       visibility: "private",
       show_on_user_card: false,
+      show_on_streamer_card: false,
       show_in_directory: false,
       show_on_profile: false,
     )
@@ -199,6 +202,99 @@ RSpec.describe "LiveMetrics API", type: :request do
     expect(response.status).to eq(200)
     expect(response.parsed_body.dig("readings", 0, "heart_rate")).to eq(92)
     expect(response.parsed_body.dig("readings", 0, "username")).to eq(user.username_lower)
+  end
+
+  describe "streamer-card readings" do
+    def streamer_readings(extra_params = {})
+      get "/live-metrics/api/user-cards", params: { streamer_usernames: user.username }.merge(extra_params)
+      expect(response.status).to eq(200)
+      response.parsed_body.fetch("readings")
+    end
+
+    def stub_stream_snapshot(ids = [user.id], expires_at_ms: (Time.now.to_f * 1000).to_i + 15_000)
+      LiveMetrics::StreamerCards.stubs(:live_snapshot).returns(
+        { user_ids: ids, expires_at_ms: expires_at_ms },
+      )
+    end
+
+    before do
+      SiteSetting.live_metrics_show_on_streamer_cards = true
+      SiteSetting.live_metrics_allowed_visibility_options = "private|specific_users|logged_in|public|staff"
+      account.update!(visibility: "logged_in", show_on_streamer_card: true)
+      write_live_reading
+      sign_in(viewer)
+    end
+
+    it "returns only the streamer surface, independently of popup and directory sharing" do
+      expiry = (Time.now.to_f * 1000).to_i + 5000
+      stub_stream_snapshot(expires_at_ms: expiry)
+      readings = streamer_readings(usernames: user.username, directory_usernames: user.username)
+      expect(readings.size).to eq(1)
+      expect(readings.first).to include("surface" => "streamer_card", "heart_rate" => 92, "activity" => nil)
+      expect(readings.first.fetch("expires_at_ms")).to be <= expiry
+    end
+
+    it "keeps all three surfaces independent in one batch" do
+      account.update!(show_on_user_card: true, show_in_directory: true)
+      stub_stream_snapshot
+      expect(streamer_readings(usernames: user.username, directory_usernames: user.username).map { |reading| reading.fetch("surface") }).to contain_exactly("user_card", "directory", "streamer_card")
+      account.update!(show_on_streamer_card: false)
+      expect(streamer_readings(usernames: user.username, directory_usernames: user.username).map { |reading| reading.fetch("surface") }).to contain_exactly("user_card", "directory")
+    end
+
+    it "does not expose a reading when the stream is absent or the snapshot is unavailable" do
+      stub_stream_snapshot([])
+      expect(streamer_readings).to be_empty
+      LiveMetrics::StreamerCards.stubs(:live_snapshot).returns(nil)
+      expect(streamer_readings).to be_empty
+    end
+
+    it "does not resolve stream status when the global switch is off" do
+      SiteSetting.live_metrics_show_on_streamer_cards = false
+      account.update!(show_on_user_card: true)
+      LiveMetrics::StreamerCards.expects(:live_snapshot).never
+      expect(streamer_readings(usernames: user.username).map { |reading| reading.fetch("surface") }).to eq(["user_card"])
+    end
+
+    it "does not expose private, blocked, or unselected readings to a member" do
+      stub_stream_snapshot
+      account.update!(visibility: "private")
+      expect(streamer_readings).to be_empty
+      account.update!(visibility: "logged_in", blocked_user_ids: [viewer.id])
+      expect(streamer_readings).to be_empty
+      account.update!(visibility: "specific_users", specific_user_ids: [other_viewer.id])
+      expect(streamer_readings).to be_empty
+      account.update!(specific_user_ids: [viewer.id])
+      expect(streamer_readings.map { |reading| reading.fetch("surface") }).to eq(["streamer_card"])
+    end
+
+    it "preserves staff access subject to the surface switch" do
+      stub_stream_snapshot
+      account.update!(visibility: "private")
+      sign_in(admin)
+      expect(streamer_readings.map { |reading| reading.fetch("surface") }).to eq(["streamer_card"])
+      account.update!(show_on_streamer_card: false)
+      expect(streamer_readings).to be_empty
+    end
+
+    it "does not expose an inactive provider or an expired reading" do
+      stub_stream_snapshot
+      account.update!(active: false)
+      expect(streamer_readings).to be_empty
+      account.update!(active: true)
+      LiveMetrics::CurrentStateStore.delete(account)
+      expect(streamer_readings).to be_empty
+    end
+
+    it "saves the independent preference without changing existing settings" do
+      sign_in(user)
+      put "/live-metrics/api/accounts/hyperate/settings", params: { show_on_streamer_card: false }
+      expect(response.status).to eq(200)
+      expect(account.reload).to have_attributes(show_on_streamer_card: false, show_on_user_card: false, show_in_directory: false)
+      put "/live-metrics/api/accounts/hyperate/settings", params: { show_in_directory: true }
+      expect(response.status).to eq(200)
+      expect(account.reload).to have_attributes(show_on_streamer_card: false, show_in_directory: true)
+    end
   end
 
   it "keeps the legacy synchronous path available while the feature flag is disabled" do

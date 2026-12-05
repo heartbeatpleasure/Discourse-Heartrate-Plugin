@@ -48,6 +48,7 @@ after_initialize do
   require_relative "lib/live_metrics/provider_transport"
   require_relative "lib/live_metrics/request_rate_limiter"
   require_relative "lib/live_metrics/permissions"
+  require_relative "lib/live_metrics/streamer_cards"
   require_relative "lib/live_metrics/pulsoid_client"
   require_relative "lib/live_metrics/pulsoid_streaming_client"
   require_relative "lib/live_metrics/hyperate_client"
